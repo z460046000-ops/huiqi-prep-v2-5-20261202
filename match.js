@@ -240,13 +240,16 @@
     return form;
   }
 
-  /* ---------- 问题面板（12-02 设计稿 figma-1201/02）：进入对话后先问 4 项，选好点发送开始匹配，不选也能直接发送 ----------
-     地区、行业、企业类型企业接口已带出的默认选中，用户可以改；营业收入、研发费用等经营数据不在这里问，
-     仍然匹配到政策后按政策追问（demandedFields）。面板在输入框卡上部（chat.js render），样式在 figma.css“对话页”一节。 */
+  /* ---------- 问题面板（12-02 设计稿 figma-1201/02）：进入对话后先问 6 项经营数据，填好点发送开始匹配，不填也能直接发送 ----------
+     6 项：营业收入、员工人数、研发费用、纳税总额、研发人员占比、利润总额（12-02 用户纠正，原来问企业类型等 4 项是改错了）。
+     地区、行业、企业类型由企业数据库带出，不在这里问；其余经营数据匹配到政策后按政策追问（demandedFields）。面板在输入框卡上部（chat.js render），样式在 figma.css“对话页”一节。 */
   const asking = task => ['confirm', 'blocked'].includes(task?.intake?.stage);
   const ENTITY_TYPES = ['有限责任公司', '股份有限公司', '国有企业', '外商投资企业', '合伙企业', '个人独资企业', '个体工商户', '其他'];
   const STAGES = ['初创期', '成长期', '成熟期'];
-  const ASK_FIELDS = [['entityType', '企业类型'], ['stage', '成长阶段'], ['region', '所在地区'], ['industry', '所属行业']];
+  // 12-02 用户纠正：问题面板问 6 项经营数据（都可跳过），不问企业类型、成长阶段、地区、行业（这些由企业数据库带出）。
+  // 研发费用和纳税总额同一行（11-27 定）。
+  const ASK_FIELDS = [['revenue', '营业收入'], ['staff', '员工人数'], ['rdFee', '研发费用', 'tax', '纳税总额'], ['rdShare', '研发人员占比'], ['profit', '利润总额']];
+  const askNumber = key => questions.find(question => question.key === key)?.type === 'number';
   /* 面板里选中的值：用户点过的优先（企业类型兼容旧数据里的 type），其次是企业接口带出的。 */
   const askValue = (task, key) => {
     const answers = answersOf(task), auto = apiProfile(task.company.name);
@@ -254,19 +257,37 @@
   };
   /* 选项：企业类型、成长阶段是固定清单；地区、行业来自已收录政策，接口带出的值不在清单里时补在末尾，保证能显示为选中。 */
   function askOptions(task, key) {
-    const list = { entityType: ENTITY_TYPES, stage: STAGES }[key] || fieldOptions(key);
+    const list = { entityType: ENTITY_TYPES, stage: STAGES }[key] || questions.find(question => question.key === key)?.options || keyFieldOptions[key]?.options || fieldOptions(key);
     const current = askValue(task, key);
     return current && !list.includes(current) ? [...list, current] : list;
   }
   function askPanel(task) {
     const id = esc(task.id);
     // data-panel：输入框卡里凡是放在文字输入区上面的面板都带它，表单按它排行（figma.css“对话页”）。
-    return `<div class="fg-ask" data-panel data-ask-panel data-task="${id}">${ASK_FIELDS.map(([key, label]) => {
+    const numberField = (key, label) => `<label class="fg-ask-num"><input type="number" min="0" step="any" inputmode="decimal" data-ask-num data-task="${id}" data-key="${key}" aria-label="${label}（万元）" value="${esc(answersOf(task)[key] || '')}"><span>万元</span></label>`;
+    return `<div class="fg-ask" data-panel data-ask-panel data-task="${id}">${ASK_FIELDS.map(([key, label, pairKey, pairLabel]) => {
+      if (askNumber(key)) {
+        const pair = pairKey ? `<span class="fg-ask-label fg-ask-pair-label">${pairLabel}</span>${numberField(pairKey, pairLabel)}` : '';
+        return `<div class="fg-ask-row"><span class="fg-ask-label" id="ask-label-${key}">${label}</span><div class="fg-ask-numbers" role="group" aria-labelledby="ask-label-${key}">${numberField(key, label)}${pair}</div></div>`;
+      }
       const current = askValue(task, key);
       const chips = askOptions(task, key).map(option => `<button type="button" class="fg-ask-chip" data-action="ask-pick" data-task="${id}" data-key="${key}" data-value="${esc(option)}" aria-pressed="${option === current}">${esc(option)}</button>`).join('');
       return `<div class="fg-ask-row"><span class="fg-ask-label" id="ask-label-${key}">${label}</span><div class="fg-ask-options" role="group" aria-labelledby="ask-label-${key}">${chips}</div></div>`;
     }).join('')}</div>`;
   }
+  // 问题面板里的万元数字：改完就写进画像，清空算没填；填错（负数、非数字）不保存。
+  document.addEventListener('change', event => {
+    const input = event.target;
+    if (!input?.matches?.('[data-ask-num]')) return;
+    const task = S().getTask(input.dataset.task);
+    if (!task) return;
+    const answers = { ...answersOf(task) }, key = input.dataset.key, value = input.value.trim();
+    if (value === '') delete answers[key];
+    else if (!Number.isFinite(Number(value)) || Number(value) < 0) { window.PolicyUI.toast('请填写有效的非负数。'); input.value = answers[key] || ''; return; }
+    else answers[key] = value;
+    if (!setIntake(task, { answers })) { window.PolicyUI.toast('未能保存，请重试。'); return; }
+    swapPortrait(S().getTask(task.id));
+  });
   function fieldsCard(task) {
     const answers = answersOf(task);
     // 第一轮只需要企业名称（手册第 2 节）：地区、行业、员工人数由企业地图带出，其余按政策追问。
@@ -1133,7 +1154,7 @@
     const lift=step&&result.score!==null&&next.grade!==result.grade;
     // 12-02 设计稿（figma-1201/07）：抽屉顶部的一句话 AI 建议。界面只说“匹配度”，不说内部的“档位”，也不显示分数。
     const now=`按现有信息，这项政策的匹配度为${result.level}`;
-    const text=result.missingRequired?`${now}，有必备条件未达到，建议先人工咨询。`:result.level==='待确定'?`${now}。能判断的条件不足 2 条，补齐企业信息后再判断；“申报前确认项”里的条件请对照政策原文核对，需要时可以人工咨询。`:unknownStep?`${now}。我还不知道您的${esc(unknownStep.label)}${unknownStep.isRequired?'（这是必备条件）':''}，告诉我后帮您重新计算匹配度。`:step?`${now}，${esc(step.label)}还差 ${step.metric.need-step.metric.have} ${metricUnit(step.metric.unit)}，补齐后${lift?`匹配度可从${result.level}提到${next.level}`:'更接近政策要求'}。`:result.pending?`${now}。还有 ${result.pending} 项待补充，补充后更准。`:(()=>{const tbc=result.rows.filter(row=>isScored(row)&&row.status==='tbc').length,ind=result.rows.find(row=>row.key==='industry'&&row.status==='missing');return ind||tbc?`${now}。${ind?'企业行业不在政策支持的行业里，申报前核对。':''}${tbc?`还有 ${tbc} 项政策写得不够明确（需确认），以原文为准。`:''}`:`${now}，条件已基本符合，可以准备申报材料。`;})();
+    const text=result.missingRequired?`${now}，有必备条件未达到，建议先人工咨询。`:result.level==='待确定'?`${now}。能判断的条件不足 2 条，补齐企业信息后再判断；“申报前请确认”里的条件请对照政策原文核对，需要时可以人工咨询。`:unknownStep?`${now}。我还不知道您的${esc(unknownStep.label)}${unknownStep.isRequired?'（这是必备条件）':''}，告诉我后帮您重新计算匹配度。`:step?`${now}，${esc(step.label)}还差 ${step.metric.need-step.metric.have} ${metricUnit(step.metric.unit)}，补齐后${lift?`匹配度可从${result.level}提到${next.level}`:'更接近政策要求'}。`:result.pending?`${now}。还有 ${result.pending} 项待补充，补充后更准。`:(()=>{const tbc=result.rows.filter(row=>isScored(row)&&row.status==='tbc').length,ind=result.rows.find(row=>row.key==='industry'&&row.status==='missing');return ind||tbc?`${now}。${ind?'企业行业不在政策支持的行业里，申报前核对。':''}${tbc?`还有 ${tbc} 项政策写得不够明确（需确认），以原文为准。`:''}`:`${now}，条件已基本符合，可以准备申报材料。`;})();
     // 设计稿只有标题和一句话：不再带提分图示和小字（免责声明仍在抽屉底部）。
     return `<aside class="interpret-advice fg-advice" aria-label="AI 建议"><h3>AI建议</h3><p>${text}</p></aside>`;
   }
@@ -1303,10 +1324,12 @@
     const facts=[
       ['政策类型',esc(policy.supportType)],['适用地区',esc(policy.region)],
       ['申报时间',confOf(policy,'applicationEnd')==='low'?officialNote(policy,'见政策原文'):esc(windowText(policy)),confTag(confOf(policy,'applicationEnd'),policy)],
+      // 扶持金额：设计稿 07 没画，按 PRD 8.1.5 补回；原文没写金额时整行不显示（12-02 定）。
+      ...(policy.subsidy?[['扶持金额',esc(`${policy.subsidy.prefix||''}${policy.subsidy.value}${policy.subsidy.unit}`),confTag(confOf(policy,'subsidy'),policy)]]:[]),
       ['发布机构',esc(policy.agency)],
     ];
     const statusTag=cardTag({ open:'', notice: ongoing(policy)?'按纳税期常态办理':'政策方向', closed:'已截止' }[status],'status');
-    return `<section class="interpret-overview fg-overview"><div class="fg-overview-head"><h3><a class="interpret-title" href="${esc(policy.sourceUrl)}" target="_blank" rel="noopener noreferrer">${esc(policy.title)}</a></h3><div class="interpret-score-result">${gradeBlock(result)}</div></div>${sim('interpretFail') ? '' : `<p class="interpret-summary">${esc(policy.summary)}</p>`}<p class="match-policy-tags">${cardHint(task,policy)}${statusTag}${cardTag(policy.region)}</p><dl class="interpret-facts fg-facts">${facts.map(([label,value,tag=''])=>`<div><dt>${label}</dt><dd>${value}${tag}</dd></div>`).join('')}</dl>${confirm.length?`<div class="fg-confirm" data-collapsible data-open="${open}"><h4>申报前确认项</h4><ul>${confirm.map(text=>`<li>${esc(text)}</li>`).join('')}</ul>${confirm.length>CONFIRM_PREVIEW?`<button type="button" class="fg-collapse" data-action="fg-collapse" aria-expanded="${open}"><span class="fg-collapse-label">${open?'收起':'展开'}</span><i class="fg-chevron" aria-hidden="true"></i></button>`:''}</div>`:''}</section>`;
+    return `<section class="interpret-overview fg-overview"><div class="fg-overview-head"><h3><a class="interpret-title" href="${esc(policy.sourceUrl)}" target="_blank" rel="noopener noreferrer">${esc(policy.title)}</a></h3><div class="interpret-score-result">${gradeBlock(result)}</div></div>${sim('interpretFail') ? '' : `<p class="interpret-summary">${esc(policy.summary)}</p>`}<p class="match-policy-tags">${cardHint(task,policy)}${statusTag}${cardTag(policy.region)}</p><dl class="interpret-facts fg-facts${policy.subsidy ? ' has-amount' : ''}">${facts.map(([label,value,tag=''])=>`<div><dt>${label}</dt><dd>${value}${tag}</dd></div>`).join('')}</dl>${confirm.length?`<div class="fg-confirm" data-collapsible data-open="${open}"><h4>申报前请确认</h4><ul>${confirm.map(text=>`<li>${esc(text)}</li>`).join('')}</ul>${confirm.length>CONFIRM_PREVIEW?`<button type="button" class="fg-collapse" data-action="fg-collapse" aria-expanded="${open}"><span class="fg-collapse-label">${open?'收起':'展开'}</span><i class="fg-chevron" aria-hidden="true"></i></button>`:''}</div>`:''}</section>`;
   }
   /* 详情抽屉内容（12-02 设计稿 figma-1201/07），从上到下：AI 建议 → 政策概况 → 逐项对照表 →
      原有其余模块（差距诊断四块、区间追问、材料补充位、申报时间说明、服务推荐、免责声明、点赞点踩）。 */
