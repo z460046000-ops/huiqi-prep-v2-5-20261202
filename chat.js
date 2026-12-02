@@ -90,7 +90,7 @@
         else if (submit) {
           lines.push(submit.email ? `「${title}」通过邮件报送：${submit.email}。` : `「${title}」在${submit.name}办理：${submit.url}。`);
           lines.push(...(submit.steps || []).map((step, index) => `${index + 1}. ${step}`));
-          if (submit.contact) lines.push(`咨询：${submit.contact}`);
+          // 咨询电话一期不做（12-02 定），不回给用户。
         } else lines.push(`请按政策原文写明的渠道办理：${sourceUrl}`);
         return [...lines, '提交要您本人完成，平台不代为提交。'].join('\n');
       }

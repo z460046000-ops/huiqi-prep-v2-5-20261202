@@ -497,7 +497,7 @@
     const mail = Boolean(submit?.email);
     const lowDate = confOf(policy, 'applicationEnd') === 'low', lowUrl = confOf(policy, 'submitUrl') === 'low';
     const left = statusOf(policy) === 'open' && !lowDate ? daysLeft(policy) : null;
-    const facts = [['截止时间', lowDate ? officialNote(policy, '待确认，以原文为准') : esc(submit?.deadline || windowText(policy))], ...(left !== null ? [['还剩', esc(`${left} 天`)]] : []), ...(submit?.contact ? [['咨询', esc(submit.contact)]] : [])];
+    const facts = [['截止时间', lowDate ? officialNote(policy, '待确认，以原文为准') : esc(submit?.deadline || windowText(policy))], ...(left !== null ? [['还剩', esc(`${left} 天`)]] : [])]; // 咨询电话一期不做（12-02 定），办理指引不显示
     const steps = [
       lowUrl ? { title: '确认办理渠道', detail: '办理入口还没核实，请先看政策原文写明的渠道', action: `<a class="button button-secondary" href="${esc(policy.sourceUrl)}" target="_blank" rel="noopener noreferrer">查看原文中的办理渠道 ${icon('arrow')}</a>` } : { title: mail ? '发邮件报送' : '打开官方系统', detail: submit ? (mail ? `${submit.name}：${submit.email}` : submit.name) : '按原文写明的渠道办理', action: `<a class="button button-primary" href="${esc(submit?.url || policy.sourceUrl)}" target="_blank" rel="noopener noreferrer" data-official-jump data-task="${esc(task.id)}" data-policy="${esc(policy.id)}" data-name="${esc(submit?.name || policy.agency)}">${mail ? '写邮件' : submit ? '打开系统' : '查看原文'} ${icon('arrow')}</a>` },
       ...(submit ? submit.steps : []).map(step => ({ title: step })),
@@ -652,7 +652,8 @@
       const key = exists || !field ? `${field || 'cond'}-${index}` : field;
       rows.push({
         key, label: item.label, kind: w ? '量化条件' : '需确认条件',
-        required: `${item.op || '≥'} ${item.need} ${item.unit || ''}${item.note ? `（${item.note}）` : ''}`.trim(),
+        // 资质类条件（op=has）写成“需为××”，不把内部比较符显示给用户。
+        required: (item.op === 'has' ? `需为${item.need}${item.note ? `（${item.note}）` : ''}` : `${item.op || '≥'} ${item.need} ${item.unit || ''}${item.note ? `（${item.note}）` : ''}`).trim(),
         current: item.display || '待补充', status: item.status, exceed: item.exceed, w, isRequired: REQUIRED_FIELDS.has(field),
         field, action: '核对数量', metric: item,
       });
@@ -686,7 +687,7 @@
 
   /* 正在申报且匹配度为低时只提示，不拦截。 */
   const suggestPause = (result, policy) => Boolean(result) && result.score !== null && result.score < GAP_LINE && statusOf(policy) === 'open';
-  const pauseTag = '<em class="policy-pause">条件差距较大，建议先补齐</em>';
+  const pauseTag = '<em class="policy-pause">条件差距较大，建议先补齐再申报</em>';
 
   /* ---------- 12-02 设计稿（figma-1201/06 政策列表、07 政策详情）：列表卡片和详情抽屉共用的小件。
      页面只显示匹配度档位，不显示分数；档位、排序、对照表行的状态判断都不改（policyScore / matchPolicies / comparisonRows）。 ---------- */
@@ -705,9 +706,10 @@
   // 小标签：地区、截止时间这类信息用浅蓝紫底；tone 换底色（status 灰：政策方向 / 已截止，hint 橙：差距提示）。
   const cardTag = (text, tone = '') => text ? `<span class="fg-tag${tone ? ` is-${tone}` : ''}">${esc(text)}</span>` : '';
   // 卡片和概况卡上的差距提示：行业不符优先于其他提示。
-  function cardHint(task, policy) {
+  // 政策卡用短句，详情概况用长句（12-02 定）。
+  function cardHint(task, policy, detail = false) {
     const result = policyScore(task, policy), miss = industryMiss(task, policy);
-    return cardTag(miss ? `政策支持的行业不含${miss}，申报前核对` : result?.missingRequired ? '有必备条件未达到，建议人工咨询' : suggestPause(result, policy) ? '条件差距较大，建议先补齐' : result?.grade === '待确定' && statusOf(policy) === 'open' ? '补充企业信息后可以判断' : '', 'hint');
+    return cardTag(miss ? `政策支持的行业不含${miss}，申报前核对` : result?.missingRequired ? '有必备条件未达到，建议人工咨询' : suggestPause(result, policy) ? (detail ? '条件差距较大，建议先补齐再申报' : '条件差距较大，建议先补齐') : result?.grade === '待确定' && statusOf(policy) === 'open' ? '补充企业信息后可以判断' : '', 'hint');
   }
   // 最高补贴金额：政策写明金额（policy.subsidy）才显示这一行，没写的不估算、不显示（12-02 定）。
   // 前缀里的“最高”和行名重复，去掉；“单项最高”保留“单项”。
@@ -1195,7 +1197,9 @@
     // 从材料预审打开（from=recheck）时政策已选定：openDrawer / updateInterpretDrawer 按 class="button button-primary" 这段去掉申报按钮。
     const apply=`<button type="button" class="button button-primary" data-action="interpret-apply" data-task="${esc(task.id)}" data-policy="${esc(policy.id)}">${esc(copy.button||'申报这项政策')}</button>`;
     const close='<button type="button" class="button button-secondary fg-close" data-action="match-drawer-close">关闭</button>';
-    const actions=copy.link?`${close}${source}`:`${apply}${close}${consult}`;
+    // 重新生成（12-02 定）：让政策解读专员对这项政策重新整理一次，完成后刷新详情，不只是页面重画。
+    const regen=`<button type="button" class="text-button fg-regen" data-action="interpret-regen" data-task="${esc(task.id)}" data-policy="${esc(policy.id)}">${icon('refresh')}重新生成</button>`;
+    const actions=copy.link?`${close}${source}${regen}`:`${apply}${close}${consult}${regen}`;
     return `<footer class="interpret-footer"><div class="interpret-footer-actions">${actions}</div><p class="fg-footer-note">${esc(copy.text)}</p></footer>`;
   }
   /* 对照表的“编辑”在现状格里原地改，同一时间只开一行。 */
@@ -1229,21 +1233,21 @@
   function comparisonRow(task,policy,row,group) {
     const editing=interpretEditKey===row.key;
     const attrs=`data-task="${esc(task.id)}" data-policy="${esc(policy.id)}" data-key="${row.key}"`;
-    // 不符合的行在“操作”列给“编辑”；待补充的行在企业信息格给“补充”入口。都走原来的就地编辑（interpret-todo）。
-    const fill=!editing&&row.status==='unknown',blank=row.current==='待补充',edit=`<button type="button" class="text-button fg-edit" data-action="interpret-todo" ${attrs}>`;
-    // 企业没填（待补充）的行，“待补充”三个字本身就是入口；其它待补充行（如区间跨过门槛的）在现状后面加“补充”。
-    const current=editing?comparisonEditor(task,row,attrs):`${blank&&fill?'':esc(row.current)}${fill?`${edit}${blank?'待补充':'补充'}</button>`:''}`;
-    return `<tr data-dimension="${row.key}" data-state="${row.status}"${editing?' class="is-editing"':''}><th scope="row">${row.isRequired ? '<em class="comparison-required">必备</em>' : ''}${esc(row.label)}</th><td>${esc(row.required)}${row.metric?`<small class="interpret-rule-note">${row.metric.unit==='%'?'计算口径':'数量口径'}以政策原文为准</small>`:''}</td><td>${current}</td><td><span class="comparison-state is-${row.status}${row.exceed?' is-advantage':''}">${CMP_LABELS[row.status]}${row.exceed?'<em class="diag-advantage">优势项</em>':''}</span></td>${group==='gap'?`<td class="fg-cmp-op">${editing?'':`${edit}编辑</button>`}</td>`:''}</tr>`;
+    // 详情里不编辑（11-27 会议定，12-02 重申）：补充信息走右侧画像卡“编辑信息”或按政策追问。
+    const current=esc(row.current);
+    return `<tr data-dimension="${row.key}" data-state="${row.status}"${editing?' class="is-editing"':''}><th scope="row">${row.isRequired ? '<em class="comparison-required">必备</em>' : ''}${esc(row.label)}</th><td>${esc(row.required)}${row.metric&&row.metric.op!=='has'?`<small class="interpret-rule-note">${row.metric.unit==='%'?'计算口径':'数量口径'}以政策原文为准</small>`:''}</td><td>${current}</td><td><span class="comparison-state is-${row.status}${row.exceed?' is-advantage':''}">${CMP_LABELS[row.status]}${row.exceed?'<em class="diag-advantage">优势项</em>':''}</span></td></tr>`;
   }
   // 统计句 + 三张分组表。
   function comparisonTables(task,policy) {
     const rows=comparisonRows(task,policy).filter(row=>row.key!=='materials');
     const groups=CMP_GROUPS.map(group=>rows.filter(row=>group.states.includes(row.status)));
-    const stat=`<p class="fg-cmp-stat">当前企业相关信息有<b class="is-met">${groups[0].length}项</b>符合政策要求，有<b class="is-gap">${groups[1].length}项</b>不符合政策要求，有<b class="is-tbc">${groups[2].length}项</b>需确认</p>`;
+    // 统计句和匹配度下的“满足 X/N 条”同一口径（PRD 8.1.5）：只算诊断四块里的条件，地区、行业、法人资格属于准入，不计入。
+    const conds=rows.filter(row=>isScored(row)||row.status==='tbc'), count=status=>conds.filter(row=>status==='ready'?isScored(row)&&row.status==='ready':row.status===status).length;
+    const stat=`<p class="fg-cmp-stat">共 ${conds.length} 条：已满足 <b class="is-met">${count('ready')}</b> 条，不符合 <b class="is-gap">${count('missing')}</b> 条，待补充 ${count('unknown')} 条，需确认 <b class="is-tbc">${count('tbc')}</b> 条</p>`;
     const tables=CMP_GROUPS.map((group,index)=>{
       if(!groups[index].length)return '';
       const open=!collapsedCmp.has(group.key);
-      return `<div class="fg-cmp" data-collapsible data-open="${open}"><button type="button" class="fg-cmp-head" data-action="fg-collapse" data-group="${group.key}" aria-expanded="${open}" aria-controls="cmp-${group.key}">${CMP_ICONS[group.key]}<span>${group.title}</span><i class="fg-chevron" aria-hidden="true"></i></button><div class="fg-cmp-body" id="cmp-${group.key}"><div class="interpret-table-scroll" tabindex="0" role="region" aria-label="${group.title}对照表"><table class="interpret-table fg-table${group.key==='gap'?' has-op':''}"><thead><tr><th scope="col">维度</th><th scope="col">政策要求</th><th scope="col">企业信息</th><th scope="col">状态${group.key==='tbc'?infoTip(CMP_TIP):''}</th>${group.key==='gap'?'<th scope="col">操作</th>':''}</tr></thead><tbody>${groups[index].map(row=>comparisonRow(task,policy,row,group.key)).join('')}</tbody></table></div></div></div>`;
+      return `<div class="fg-cmp" data-collapsible data-open="${open}"><button type="button" class="fg-cmp-head" data-action="fg-collapse" data-group="${group.key}" aria-expanded="${open}" aria-controls="cmp-${group.key}">${CMP_ICONS[group.key]}<span>${group.title}</span><i class="fg-chevron" aria-hidden="true"></i></button><div class="fg-cmp-body" id="cmp-${group.key}"><div class="interpret-table-scroll" tabindex="0" role="region" aria-label="${group.title}对照表"><table class="interpret-table fg-table"><thead><tr><th scope="col">维度</th><th scope="col">政策要求</th><th scope="col">企业信息</th><th scope="col">状态${group.key==='tbc'?infoTip(CMP_TIP):''}</th></tr></thead><tbody>${groups[index].map(row=>comparisonRow(task,policy,row,group.key)).join('')}</tbody></table></div></div></div>`;
     }).join('');
     return stat+tables;
   }
@@ -1323,13 +1327,13 @@
     const status=statusOf(policy), open=!confirmCollapsed, confirm=confirmItems(policy);
     const facts=[
       ['政策类型',esc(policy.supportType)],['适用地区',esc(policy.region)],
-      ['申报时间',confOf(policy,'applicationEnd')==='low'?officialNote(policy,'见政策原文'):esc(windowText(policy)),confTag(confOf(policy,'applicationEnd'),policy)],
+      ['申报时间',confOf(policy,'applicationEnd')==='low'?officialNote(policy,'待确认'):esc(windowText(policy)),confTag(confOf(policy,'applicationEnd'),policy)],
       // 扶持金额：设计稿 07 没画，按 PRD 8.1.5 补回；原文没写金额时整行不显示（12-02 定）。
       ...(policy.subsidy?[['扶持金额',esc(`${policy.subsidy.prefix||''}${policy.subsidy.value}${policy.subsidy.unit}`),confTag(confOf(policy,'subsidy'),policy)]]:[]),
       ['发布机构',esc(policy.agency)],
     ];
     const statusTag=cardTag({ open:'', notice: ongoing(policy)?'按纳税期常态办理':'政策方向', closed:'已截止' }[status],'status');
-    return `<section class="interpret-overview fg-overview"><div class="fg-overview-head"><h3><a class="interpret-title" href="${esc(policy.sourceUrl)}" target="_blank" rel="noopener noreferrer">${esc(policy.title)}</a></h3><div class="interpret-score-result">${gradeBlock(result)}</div></div>${sim('interpretFail') ? '' : `<p class="interpret-summary">${esc(policy.summary)}</p>`}<p class="match-policy-tags">${cardHint(task,policy)}${statusTag}${cardTag(policy.region)}</p><dl class="interpret-facts fg-facts${policy.subsidy ? ' has-amount' : ''}">${facts.map(([label,value,tag=''])=>`<div><dt>${label}</dt><dd>${value}${tag}</dd></div>`).join('')}</dl>${confirm.length?`<div class="fg-confirm" data-collapsible data-open="${open}"><h4>申报前请确认</h4><ul>${confirm.map(text=>`<li>${esc(text)}</li>`).join('')}</ul>${confirm.length>CONFIRM_PREVIEW?`<button type="button" class="fg-collapse" data-action="fg-collapse" aria-expanded="${open}"><span class="fg-collapse-label">${open?'收起':'展开'}</span><i class="fg-chevron" aria-hidden="true"></i></button>`:''}</div>`:''}</section>`;
+    return `<section class="interpret-overview fg-overview"><div class="fg-overview-head"><h3><a class="interpret-title" href="${esc(policy.sourceUrl)}" target="_blank" rel="noopener noreferrer">${esc(policy.title)}</a></h3><div class="interpret-score-result">${gradeBlock(result)}</div></div>${sim('interpretFail') ? '' : `<p class="interpret-summary">${esc(policy.summary)}</p>`}<p class="match-policy-tags">${cardHint(task,policy,true)}${statusTag}${cardTag(policy.region)}</p><dl class="interpret-facts fg-facts${policy.subsidy ? ' has-amount' : ''}">${facts.map(([label,value,tag=''])=>`<div><dt>${label}</dt><dd>${value}${tag}</dd></div>`).join('')}</dl>${confirm.length?`<div class="fg-confirm" data-collapsible data-open="${open}"><h4>申报前请确认</h4><ul>${confirm.map(text=>`<li>${esc(text)}</li>`).join('')}</ul>${confirm.length>CONFIRM_PREVIEW?`<button type="button" class="fg-collapse" data-action="fg-collapse" aria-expanded="${open}"><span class="fg-collapse-label">${open?'收起':'展开'}</span><i class="fg-chevron" aria-hidden="true"></i></button>`:''}</div>`:''}</section>`;
   }
   /* 详情抽屉内容（12-02 设计稿 figma-1201/07），从上到下：AI 建议 → 政策概况 → 逐项对照表 →
      原有其余模块（差距诊断四块、区间追问、材料补充位、申报时间说明、服务推荐、免责声明、点赞点踩）。 */
@@ -2291,7 +2295,7 @@
   function handleClick(target) {
     const { action } = target.dataset;
     // intake-confirm（发送按钮）故意不在这里处理，见 handleAskSubmit。
-    if (!['pick-suggest','guidance-prep','check-assign','policy-pick','policy-company-skip','policy-check-confirm','followup-submit','followup-skip','range-answer','copy-official','guidance-service','ask-pick','service-dismiss','interpret-services-refresh','interpret-todo', 'interpret-apply', 'portrait-edit', 'portrait-cancel', 'portrait-save', 'company-edit-inline', 'company-edit-cancel', 'company-edit-save', 'home-intake-finish', 'intake-edit', 'intake-start', 'intake-remove-file', 'intake-result', 'match-chat', 'match-apply', 'match-drawer', 'match-drawer-close', 'nohit-pick', 'nohit-confirm', 'nohit-service', 'company-retry', 'interpret-retry', 'guidance-open', 'regen-bubble', 'fg-collapse', 'upload-fold'].includes(action)) return false;
+    if (!['interpret-regen','pick-suggest','guidance-prep','check-assign','policy-pick','policy-company-skip','policy-check-confirm','followup-submit','followup-skip','range-answer','copy-official','guidance-service','ask-pick','service-dismiss','interpret-services-refresh','interpret-todo', 'interpret-apply', 'portrait-edit', 'portrait-cancel', 'portrait-save', 'company-edit-inline', 'company-edit-cancel', 'company-edit-save', 'home-intake-finish', 'intake-edit', 'intake-start', 'intake-remove-file', 'intake-result', 'match-chat', 'match-apply', 'match-drawer', 'match-drawer-close', 'nohit-pick', 'nohit-confirm', 'nohit-service', 'company-retry', 'interpret-retry', 'guidance-open', 'regen-bubble', 'fg-collapse', 'upload-fold'].includes(action)) return false;
     // 上传资料面板：右上角 × 收起这一块材料，再点展开。只改当前这块，不重绘页面（焦点和面板滚动位置都不动）；
     // 收起状态记在本页，重绘后保持。
     if (action === 'upload-fold') {
@@ -2469,6 +2473,13 @@
       if (sim('apiTimeout')) { window.PolicyUI.toast('还是查询失败，请稍后再试。'); return true; }
       if (!S().updateTask(task.id, { company: { name: task.company.name, ...apiProfile(task.company.name) } })) { window.PolicyUI.toast('未能保存，请重试。'); return true; }
       window.PolicyUI.refresh(); window.PolicyUI.toast('已重新查询企业信息。');
+      return true;
+    }
+    if (action === 'interpret-regen') {
+      // 原型没有模型：原地显示“正在重新整理…”，800ms 后按政策要素重绘详情。
+      const picked = publicPolicies().find(item => item.id === target.dataset.policy);
+      target.disabled = true; target.lastChild.textContent = '正在重新整理…';
+      setTimeout(() => { if (picked) updateInterpretDrawer(S().getTask(task.id) || task, picked); window.PolicyUI.toast('已重新整理这项政策。'); }, 800);
       return true;
     }
     if (action === 'interpret-retry') {
